@@ -18,13 +18,14 @@ import { PLACE } from "../state/placeWords";
 import { COUNTER_H, OCEAN_SIZE, buildBoat, buildIsland, buildOcean, buildStall, ownMaterials, release, setOpacity } from "./build";
 import { UNGROUPED_LABEL } from "../state/clusters";
 import { agentSlots, assignSeats, assignSlots, clampToBounds, layoutClusters, MAX_SLOTS, mergeOrder, shortName, worldBounds } from "./islands";
-import type { IslandSpec, SlotAt } from "./islands";
+import type { IslandSpec } from "./islands";
 import { Occluder } from "./occlusion";
 import type { Subject } from "./occlusion";
 import { boxAt, roomFor } from "./pick";
 import type { Box, Rect } from "./pick";
 import { bezierAt, sailRoute } from "./routes";
 import type { Route } from "./routes";
+import { useIslandMemory } from "./layoutMemory";
 import "./archipelago.css";
 
 const LIGHT = { green: "var(--ok)", yellow: "var(--wait)", red: "var(--fault)", off: "var(--off)" } as const;
@@ -174,8 +175,8 @@ export function Archipelago({ snapshot, entries, onGone, animate, onEnter, onOpe
   const resetView = useRef<() => void>(() => undefined);
   const needle = useRef<HTMLSpanElement>(null);
   const hover = useRef<string | null>(null);
-  /** Islands that have already risen, so a rebuild for a new project does not make the rest rise again. */
-  const risen = useRef(new Set<string>());
+  /** Layout, seats and risen islands, kept while the map is closed so a visit back neither re-raises nor reshuffles them. */
+  const memory = useIslandMemory();
   const [selected, setSelected] = useState<string | null>(null);
   const selectedRef = useRef<string | null>(null);
   selectedRef.current = selected;
@@ -196,9 +197,7 @@ export function Archipelago({ snapshot, entries, onGone, animate, onEnter, onOpe
   const phases = useRef(new Map<string, Present<FloorModel>["phase"]>());
   phases.current = new Map(entries.map((e) => [e.key, e.phase]));
 
-  // Layout: a cluster keeps its ring slot and a repo its place in it for as long as this view is open; a removed one leaves a hole of sea.
-  const clusterOrder = useRef<string[]>([]);
-  const slots = useRef(new Map<string, SlotAt>());
+  // Layout: a cluster keeps its ring slot and a repo its place in it for the app's run, map closed or not; a removed one leaves a hole of sea.
   const latest = useRef(entries);
   latest.current = entries;
   const clusterKeys = entries.map(clusterKey);
@@ -211,9 +210,11 @@ export function Archipelago({ snapshot, entries, onGone, animate, onEnter, onOpe
       const k = clusterKey(e) ?? UNGROUPED;
       groups.set(k, [...(groups.get(k) ?? []), e.key]);
     }
-    clusterOrder.current = mergeOrder(clusterOrder.current, [...groups.keys()]);
-    slots.current = assignSlots(slots.current, groups);
-    return layoutClusters(clusterOrder.current, slots.current, latest.current.map((e) => e.item.project), snapshot.setupProjectId);
+    memory.clusterOrder = mergeOrder(memory.clusterOrder, [...groups.keys()]);
+    memory.slots = assignSlots(memory.slots, groups);
+    // An island gone while the map was closed rises again when it comes back.
+    for (const id of memory.risen) if (!latest.current.some((e) => e.key === id)) memory.risen.delete(id);
+    return layoutClusters(memory.clusterOrder, memory.slots, latest.current.map((e) => e.item.project), snapshot.setupProjectId);
     // The layout depends on which projects exist and where they stand, not on their live counts or names: a rename reaches the labels through `rows`.
   }, [signature, snapshot.setupProjectId]);
   const clusterLabels = [...centres].map(([key, at]) => ({ key, at, label: entries.find((e) => clusterKey(e) === key)?.item.cluster?.label ?? UNGROUPED_LABEL }));
@@ -231,8 +232,7 @@ export function Archipelago({ snapshot, entries, onGone, animate, onEnter, onOpe
     const entry = entries.find((e) => e.key === spec.projectId);
     return entry === undefined ? [] : [{ spec: { ...spec, name: entry.item.project.name }, floor: entry.item, phase: entry.phase }];
   });
-  const seats = useRef(new Map<string, ReadonlyMap<string, number>>());
-  const people = placePeople(rows, seats.current);
+  const people = placePeople(rows, memory.seats);
   // Read by the render loop, which must not restart (and rebuild the scene) on every snapshot push.
   const dimmed = new Set(rows.filter((r) => r.floor.dimmed).map((r) => r.spec.projectId));
   const live = useRef({ people, dimmed });
@@ -286,11 +286,11 @@ export function Archipelago({ snapshot, entries, onGone, animate, onEnter, onOpe
       groups.set(spec.projectId, g);
       islandMats.set(spec.projectId, ownMaterials(g));
       // Marked risen by the first frame that animates it, so a mount StrictMode discards does not use up the rise.
-      const fresh = !risen.current.has(spec.projectId);
+      const fresh = !memory.risen.has(spec.projectId);
       anim.set(spec.projectId, { born: fresh ? null : -1e9, order: fresh ? order++ : 0, lift: 0, gone: false, off: 0, op: 1 });
     }
     const leave = (id: string): void => {
-      risen.current.delete(id);
+      memory.risen.delete(id);
       sinkStart.current.delete(id);
       onGoneRef.current(id);
     };
@@ -610,7 +610,7 @@ export function Archipelago({ snapshot, entries, onGone, animate, onEnter, onOpe
         if (a === undefined || g === undefined) continue;
         if (a.born === null) {
           a.born = t + a.order * RISE_STAGGER_MS;
-          risen.current.add(spec.projectId);
+          memory.risen.add(spec.projectId);
         }
         let off = 0;
         let op = 1;
