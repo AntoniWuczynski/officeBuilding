@@ -7,6 +7,7 @@ import { TOOL_LABEL, editorLabel, sessionById } from "./state/selectors";
 import { useNow } from "./state/useNow";
 import { useClusters } from "./state/useClusters";
 import { ProjectsContext } from "./state/ProjectsContext";
+import { IslandMemoryContext, newIslandMemory } from "./archipelago/layoutMemory";
 import type { ProjectsValue } from "./state/ProjectsContext";
 import { similarNames } from "./state/similarNames";
 import { useOffice } from "./state/useOffice";
@@ -87,6 +88,8 @@ export function App({ api }: Props): React.ReactElement {
 
   const snapshot = state.status === "ready" ? state.snapshot : null;
   const grouping = useClusters(snapshot);
+  // The island map's layout outlives the map itself, which closes whenever a floor is open.
+  const [islandMemory] = useState(newIslandMemory);
   const projects = useMemo<ProjectsValue>(
     () => ({ ...grouping, rules: snapshot?.projectRules ?? [], rulesError: snapshot?.projectRulesError ?? null, similar: similarNames, assignProject: (target, choice) => api.assignProject(target, choice) }),
     [grouping, snapshot, api],
@@ -532,11 +535,13 @@ export function App({ api }: Props): React.ReactElement {
       <SeenContext value={seen}>
       <BoardsContext value={boardLinks}>
       <ProjectsContext value={projects}>
+      <IslandMemoryContext value={islandMemory}>
         <div className={viewMode === "islands" && project === undefined ? "app is-islands" : "app"}>
           {body}
           {settingsOpen ? <SettingsPanel load={loadSettings} save={saveSettings} editors={editors.list} loadHireOptions={loadHireOptions} onTestAlert={testAlert} onClose={closeSettings} /> : null}
           <Toasts toasts={toasts} onDismiss={dismiss} />
         </div>
+      </IslandMemoryContext>
       </ProjectsContext>
       </BoardsContext>
       </SeenContext>

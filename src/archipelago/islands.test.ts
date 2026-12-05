@@ -178,6 +178,23 @@ describe("layoutClusters", () => {
       }
   });
 
+  it("keeps clusters of 9 to 24 islands apart from their neighbours", () => {
+    for (const sizes of [[9, 9], [12, 3, 12], [24, 1, 1, 1, 1, 1, 1, 1, 24], [16, 16, 16, 16]]) {
+      const { islands, slots } = build(sizes);
+      const clusterOf = (id: string) => slots.get(id)?.cluster;
+      for (const a of islands) for (const b of islands) if (a !== b) expect(Math.hypot(a.x - b.x, a.z - b.z), `${sizes.join(",")}`).toBeGreaterThanOrEqual(91.9);
+      // Two clusters never interleave: every island is nearer its own centre than any other cluster's islands are.
+      const { centres } = build(sizes);
+      for (const i of islands) {
+        const own = centres.get(clusterOf(i.projectId) ?? "");
+        if (own === undefined) throw new Error("no centre");
+        const mine = Math.hypot(i.x - own.x, i.z - own.z);
+        for (const [key, c] of centres) if (key !== clusterOf(i.projectId)) expect(Math.hypot(i.x - c.x, i.z - c.z), `${sizes.join(",")}`).toBeGreaterThan(mine);
+      }
+      expect(closestPair(islands), `${sizes.join(",")}`).toBeGreaterThan(4);
+    }
+  });
+
   it("moves no existing island when a cluster is added or one grows from 1 to 8", () => {
     const before = build([2, 1, 3]);
     expect(build([2, 1, 3, 4]).islands.slice(0, 6).map((i) => [i.x, i.z])).toEqual(before.islands.map((i) => [i.x, i.z]));

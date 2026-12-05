@@ -88,8 +88,22 @@ function ringSlot(i: number, step: number): { x: number; z: number } {
   }
 }
 
-/** Centre-to-centre distance of clusters: a full ring of 8 islands reaches 110 + 32 from its centre, so 92 more sea between two of them. */
+/** Centre-to-centre distance of clusters of up to 8 islands: a full first ring reaches 110 + 32 from its centre. */
 export const CLUSTER_STEP = 330;
+/** What CLUSTER_STEP leaves between two clusters' first rings; a cluster with a wider ring keeps the same. */
+const CLUSTER_GAP = CLUSTER_STEP - 2 * 1.2 * SPACING;
+
+/**
+ * The step that keeps every cluster clear of its neighbours: a cluster grown past 8 islands opens a wider ring, and all
+ * clusters then spread out together. Slots held by gone repos count, so the step never shrinks while the map is open.
+ */
+function clusterStep(clusterOrder: readonly string[], slots: ReadonlyMap<string, SlotAt>): number {
+  const drawn = new Set(clusterOrder);
+  let widest = 0;
+  for (const at of slots.values()) if (drawn.has(at.cluster)) widest = Math.max(widest, at.slot);
+  const o = ringSlot(widest, SPACING);
+  return Math.max(CLUSTER_STEP, 2 * Math.hypot(o.x, o.z) + CLUSTER_GAP);
+}
 
 export interface SlotAt {
   readonly cluster: string;
@@ -132,12 +146,13 @@ export function layoutClusters(
   setupProjectId: string,
 ): { islands: IslandSpec[]; centres: Map<string, { x: number; z: number }> } {
   const centres = new Map<string, { x: number; z: number }>();
+  const step = clusterStep(clusterOrder, slots);
   const islands = projects.flatMap((project) => {
     if (project.id === setupProjectId) return [];
     const at = slots.get(project.id);
     const index = at === undefined ? -1 : clusterOrder.indexOf(at.cluster);
     if (at === undefined || index < 0) return [];
-    const c = ringSlot(index, CLUSTER_STEP);
+    const c = ringSlot(index, step);
     centres.set(at.cluster, c);
     const o = ringSlot(at.slot, SPACING);
     return [specFor(project, c.x + o.x, c.z + o.z, setupProjectId)];
@@ -145,7 +160,7 @@ export function layoutClusters(
   // Placed last: it needs the occupied rings, and it moves only when a new ring opens, never a repo island for it.
   const outer = Math.max(0, ...[...centres.values()].map((c) => Math.hypot(c.x, c.z)));
   const setup = projects.find((project) => project.id === setupProjectId);
-  if (setup !== undefined) islands.push(specFor(setup, 0, outer + CLUSTER_STEP, setupProjectId));
+  if (setup !== undefined) islands.push(specFor(setup, 0, outer + step, setupProjectId));
   return { islands, centres };
 }
 
